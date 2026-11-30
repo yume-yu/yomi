@@ -1,6 +1,8 @@
 package com.yumeyu.yomi
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.Context
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
@@ -81,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     /** 共有で受け取った文章。開いている最中に共有されても入力欄を差し替えられるよう、連番を付ける */
     private val shared = mutableStateOf(Shared(0, ""))
+    private val openRequest = mutableStateOf(OpenRequest(0, null))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +96,9 @@ class MainActivity : ComponentActivity() {
         }
 
         receiveShared(intent)
+        receiveOpenEpisode(intent)
+        // 予約のアラームを入れ直す（アプリの更新直後などに抜けていても、開けば戻る）
+        ScheduleStore.get(this).armAll()
         // 前回の台本の作成が終わる前にアプリが落ちていたら、続きを待つ（生成は OpenWebUI 側で続いている）
         ScriptService.resumeIfPending(this)
 
@@ -100,7 +106,7 @@ class MainActivity : ComponentActivity() {
         val store = EpisodeStore.get(this)
         setContent {
             YomiTheme {
-                MainScreen(settings, store, shared.value)
+                MainScreen(settings, store, shared.value, openRequest.value)
             }
         }
     }
@@ -108,6 +114,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveShared(intent)
+        receiveOpenEpisode(intent)
+    }
+
+    private fun receiveOpenEpisode(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_OPEN_EPISODE) ?: return
+        openRequest.value = OpenRequest(openRequest.value.seq + 1, id)
+    }
+
+    companion object {
+        private const val EXTRA_OPEN_EPISODE = "open_episode"
+
+        /** 通知から、そのエピソードのページを開く */
+        fun openEpisodeIntent(context: Context, id: String): PendingIntent = PendingIntent.getActivity(
+            context, id.hashCode(),
+            Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN_EPISODE, id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
     }
 
     private fun receiveShared(intent: Intent?) {
@@ -118,6 +141,9 @@ class MainActivity : ComponentActivity() {
 }
 
 data class Shared(val seq: Int, val text: String)
+
+/** 通知などから「このエピソードを開いて」と頼まれたもの */
+data class OpenRequest(val seq: Int, val id: String?)
 
 @Composable
 fun YomiTheme(content: @Composable () -> Unit) {
@@ -137,7 +163,7 @@ private const val TAB_INPUT = 0
 private const val TAB_EPISODES = 1
 
 @Composable
-private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) {
+private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared, openRequest: OpenRequest) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf(shared.text) }
     var voice by rememberSaveable { mutableStateOf(settings.voice) }
@@ -150,6 +176,7 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) 
     var savedModel by remember { mutableStateOf(settings.model) }
     LaunchedEffect(savedServer, savedModel) { Voices.refresh(context, savedServer, savedModel) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showSchedules by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(TAB_INPUT) }
     /** 開いているエピソードのページ。null なら一覧 */
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -163,6 +190,19 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) 
             tab = TAB_INPUT
             openId = null
             showSettings = false
+            showSchedules = false
+        }
+    }
+    var openSeq by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(openRequest.seq) {
+        if (openRequest.seq != openSeq) {
+            openSeq = openRequest.seq
+            openRequest.id?.let {
+                tab = TAB_EPISODES
+                showSettings = false
+                showSchedules = false
+                openId = it
+            }
         }
     }
 
@@ -206,11 +246,14 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) 
 
     val opened = openId?.let { id -> episodes.firstOrNull { it.id == id } }
     // 開いていたエピソードが削除されたら一覧に戻る
+    // （同じフレームで openId が変わっていることがあるので、組み立て時の opened ではなく今の openId で確かめる）
     LaunchedEffect(openId, opened) {
-        if (openId != null && opened == null) openId = null
+        val id = openId
+        if (id != null && store.get(id) == null) openId = null
     }
     BackHandler(enabled = openId != null) { openId = null }
     BackHandler(enabled = openId == null && showSettings) { showSettings = false }
+    BackHandler(enabled = openId == null && showSchedules) { showSchedules = false }
 
     Scaffold { padding ->
         Column(
@@ -232,6 +275,10 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) 
                         openId = null
                     },
                 )
+                return@Column
+            }
+            if (showSchedules) {
+                ScheduleScreen(voices = voices, onBack = { showSchedules = false })
                 return@Column
             }
             if (showSettings) {
@@ -274,6 +321,7 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared) 
                     voice = voice,
                     onVoiceSelect = { voice = it; settings.voice = it },
                     onOpenSettings = { showSettings = true },
+                    onOpenSchedules = { showSchedules = true },
                     onSpeak = { createEpisode(play = true) },
                     onGenerateOnly = {
                         createEpisode(play = false)
@@ -303,6 +351,7 @@ private fun InputTab(
     voice: String,
     onVoiceSelect: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSchedules: () -> Unit,
     onSpeak: () -> Unit,
     onGenerateOnly: () -> Unit,
     onStop: () -> Unit,
@@ -403,10 +452,14 @@ private fun InputTab(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = onSpeak, enabled = text.isNotBlank()) { Text("読み上げる") }
             OutlinedButton(onClick = onGenerateOnly, enabled = text.isNotBlank()) { Text("作るだけ") }
             OutlinedButton(onClick = onStop) { Text("止める") }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = onOpenSchedules) {
+                Icon(YomiIcons.Schedule, contentDescription = "定時に作る")
+            }
         }
 
         scriptProgress?.let { p ->
@@ -494,6 +547,7 @@ private fun ScriptSettings(settings: Settings, voices: List<String>) {
     var voiceB by rememberSaveable { mutableStateOf(settings.voiceB) }
     var filterIds by rememberSaveable { mutableStateOf(settings.owuiFilterIds.joinToString(", ")) }
     var deleteChats by rememberSaveable { mutableStateOf(settings.owuiDeleteChats) }
+    var autoEpisode by rememberSaveable { mutableStateOf(settings.scriptAutoEpisode) }
     var models by remember { mutableStateOf<List<OpenWebUiClient.Model>?>(null) }
     var loadingModels by remember { mutableStateOf(false) }
 
@@ -558,6 +612,10 @@ private fun ScriptSettings(settings: Settings, voices: List<String>) {
         Checkbox(checked = deleteChats, onCheckedChange = { deleteChats = it })
         Text("台本ができたら OpenWebUI のチャットを消す", style = MaterialTheme.typography.bodyMedium)
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = autoEpisode, onCheckedChange = { autoEpisode = it })
+        Text("台本ができたら、そのままエピソードにして音声まで作る", style = MaterialTheme.typography.bodyMedium)
+    }
     Text("掛け合いの声", style = MaterialTheme.typography.titleSmall)
     Text("A（案内役）", style = MaterialTheme.typography.bodySmall)
     VoiceChips(voices = voices, selected = voiceA, onSelect = { voiceA = it })
@@ -572,6 +630,7 @@ private fun ScriptSettings(settings: Settings, voices: List<String>) {
         settings.voiceB = voiceB
         settings.owuiFilterIds = filterIds.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         settings.owuiDeleteChats = deleteChats
+        settings.scriptAutoEpisode = autoEpisode
         Toast.makeText(context, "保存しました", Toast.LENGTH_SHORT).show()
     }) { Text("台本の設定を保存") }
 

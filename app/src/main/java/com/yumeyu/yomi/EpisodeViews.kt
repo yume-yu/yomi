@@ -500,20 +500,20 @@ private fun PlayerControls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = { actions.skip(episode, -SKIP_MS) }, enabled = canPlay, modifier = Modifier.size(56.dp)) {
-            Icon(PlayerIcons.Replay10, contentDescription = "10 秒戻す", modifier = Modifier.size(36.dp))
+            Icon(YomiIcons.Replay10, contentDescription = "10 秒戻す", modifier = Modifier.size(36.dp))
         }
         FilledIconButton(
             onClick = { if (playing) actions.pause() else actions.play(episode) },
             modifier = Modifier.size(56.dp),
         ) {
             Icon(
-                if (playing) PlayerIcons.Pause else Icons.Filled.PlayArrow,
+                if (playing) YomiIcons.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (playing) "一時停止" else "再生",
                 modifier = Modifier.size(36.dp),
             )
         }
         IconButton(onClick = { actions.skip(episode, SKIP_MS) }, enabled = canPlay, modifier = Modifier.size(56.dp)) {
-            Icon(PlayerIcons.Forward10, contentDescription = "10 秒送る", modifier = Modifier.size(36.dp))
+            Icon(YomiIcons.Forward10, contentDescription = "10 秒送る", modifier = Modifier.size(36.dp))
         }
     }
 }

@@ -57,7 +57,9 @@ fun ScriptDialog(
                 } else {
                     Text(
                         "入力欄の文章を題材に、$model で台本を書かせます。" +
-                            "調べながら書くので、数分から 10 分ほどかかります。できたら通知でお知らせします。",
+                            "調べながら書くので、数分から 10 分ほどかかります。" +
+                            if (settings.scriptAutoEpisode) "できたらそのままエピソードにして、音声まで作ります。"
+                            else "できたら通知でお知らせします。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

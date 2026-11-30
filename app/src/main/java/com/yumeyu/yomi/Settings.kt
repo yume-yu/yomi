@@ -54,6 +54,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("owui_delete_chats", false)
         set(v) = prefs.edit().putBoolean("owui_delete_chats", v).apply()
 
+    /** 画面から頼んだ台本も、できたらそのままエピソードにして音声まで作る（予約のものは常にそうする） */
+    var scriptAutoEpisode: Boolean
+        get() = prefs.getBoolean("script_auto_episode", false)
+        set(v) = prefs.edit().putBoolean("script_auto_episode", v).apply()
+
     fun owuiModel(mode: Script.Mode): String =
         if (mode == Script.Mode.Dialogue) owuiModelDialogue else owuiModelMonologue
 

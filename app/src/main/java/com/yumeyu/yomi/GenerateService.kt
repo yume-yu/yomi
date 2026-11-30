@@ -89,6 +89,7 @@ class GenerateService : Service() {
                     job.join()
                     currentJob = null
                     currentId = null
+                    notifyDoneIfWanted(next)
                 }
                 publish()
                 worker = null
@@ -208,9 +209,35 @@ class GenerateService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+    /** 予約などで作ったエピソードは、できあがり（か失敗）を知らせる。キャンセルしたときは何もしない */
+    private fun notifyDoneIfWanted(id: String) {
+        val episode = store.get(id) ?: return
+        if (!episode.notifyWhenDone) return
+        val (title, text) = when {
+            episode.isComplete -> "エピソードができました（${formatDuration(episode.readyDurationMs)}）" to episode.title
+            episode.error != null -> "エピソードの音声を作れませんでした" to "${episode.title}\n${episode.error}"
+            else -> return
+        }
+        val n = NotificationCompat.Builder(this, CHANNEL_DONE)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(MainActivity.openEpisodeIntent(this, id))
+            .build()
+        getSystemService(NotificationManager::class.java).notify(id.hashCode(), n)
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 60) "${s / 60}分${s % 60}秒" else "${s}秒"
+    }
+
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "エピソードの作成", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "エピソードの作成", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_DONE, "エピソードの完成", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     /** Android 15 以降、dataSync の前面サービスは 1 日 6 時間までで、超えるとこれが呼ばれる */
@@ -232,6 +259,7 @@ class GenerateService : Service() {
     companion object {
         private const val TAG = "Yomi"
         private const val CHANNEL_ID = "generate"
+        private const val CHANNEL_DONE = "episode_done"
         private const val NOTIFICATION_ID = 2
         private const val ACTION_ENQUEUE = "com.yumeyu.yomi.GENERATE"
         private const val ACTION_CANCEL = "com.yumeyu.yomi.CANCEL_GENERATE"

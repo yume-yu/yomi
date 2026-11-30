@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 予約の時刻に起きて台本を作る。正確なアラームで起こされた直後は、裏から前面サービスを始められる -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:label="@string/app_name"
@@ -66,6 +72,16 @@
             android:name=".GenerateService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 予約の時刻が来たら台本の作成を始める。再起動やアプリの更新のあとはアラームを入れ直す -->
+        <receiver
+            android:name=".ScheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- OpenWebUI に台本を作らせて、できるまで待つ。作成中は通知を出す -->
         <service

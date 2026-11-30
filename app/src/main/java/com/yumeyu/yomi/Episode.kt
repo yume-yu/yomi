@@ -28,6 +28,8 @@ data class Episode(
     /** 続きから再生するための位置 */
     val resumeIndex: Int = 0,
     val resumePositionMs: Long = 0,
+    /** 作り終わったら通知で知らせる（予約などで、見ていないときに作ったもの） */
+    val notifyWhenDone: Boolean = false,
 ) {
     val isComplete: Boolean get() = ready >= chunks.size
 
@@ -83,6 +85,7 @@ data class Episode(
         .put("error", error ?: JSONObject.NULL)
         .put("resumeIndex", resumeIndex)
         .put("resumePositionMs", resumePositionMs)
+        .put("notifyWhenDone", notifyWhenDone)
 
     companion object {
         private const val TITLE_MAX = 40
@@ -113,6 +116,7 @@ data class Episode(
                 error = if (o.isNull("error")) null else o.optString("error"),
                 resumeIndex = o.optInt("resumeIndex"),
                 resumePositionMs = o.optLong("resumePositionMs"),
+                notifyWhenDone = o.optBoolean("notifyWhenDone"),
             )
         }
     }

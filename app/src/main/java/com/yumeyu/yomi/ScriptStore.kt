@@ -28,14 +28,34 @@ class ScriptStore private constructor(context: Context) {
         val userId: String,
         val assistantId: String,
         val chatId: String? = null,
+        /** できた台本を、そのままエピソードにして音声まで作る */
+        val autoEpisode: Boolean = false,
+        /** エピソードにするときの声。null なら、その時点の設定の声 */
+        val voices: EpisodeVoices? = null,
+        /** 予約から始めたものなら、その予約の ID */
+        val scheduleId: String? = null,
     ) {
+        data class EpisodeVoices(val voice: String, val voiceA: String, val voiceB: String)
+
         fun toJson(): JSONObject = JSONObject()
             .put("id", id).put("mode", mode.name).put("material", material).put("model", model)
             .put("startedAt", startedAt).put("userId", userId).put("assistantId", assistantId)
             .put("chatId", chatId ?: JSONObject.NULL)
+            .put("autoEpisode", autoEpisode)
+            .put("scheduleId", scheduleId ?: JSONObject.NULL)
+            .apply {
+                voices?.let { put("voice", it.voice).put("voiceA", it.voiceA).put("voiceB", it.voiceB) }
+            }
 
         companion object {
-            fun new(mode: Script.Mode, material: String, model: String) = Job(
+            fun new(
+                mode: Script.Mode,
+                material: String,
+                model: String,
+                autoEpisode: Boolean = false,
+                voices: EpisodeVoices? = null,
+                scheduleId: String? = null,
+            ) = Job(
                 id = UUID.randomUUID().toString(),
                 mode = mode,
                 material = material,
@@ -43,6 +63,9 @@ class ScriptStore private constructor(context: Context) {
                 startedAt = System.currentTimeMillis(),
                 userId = UUID.randomUUID().toString(),
                 assistantId = UUID.randomUUID().toString(),
+                autoEpisode = autoEpisode,
+                voices = voices,
+                scheduleId = scheduleId,
             )
 
             fun fromJson(o: JSONObject) = Job(
@@ -54,6 +77,9 @@ class ScriptStore private constructor(context: Context) {
                 userId = o.getString("userId"),
                 assistantId = o.getString("assistantId"),
                 chatId = if (o.isNull("chatId")) null else o.getString("chatId"),
+                autoEpisode = o.optBoolean("autoEpisode"),
+                voices = if (o.has("voice")) EpisodeVoices(o.getString("voice"), o.getString("voiceA"), o.getString("voiceB")) else null,
+                scheduleId = if (o.isNull("scheduleId")) null else o.optString("scheduleId").ifEmpty { null },
             )
         }
     }
@@ -99,6 +125,13 @@ class ScriptStore private constructor(context: Context) {
         set(v) {
             prefs.edit().apply { if (v == null) remove("job") else putString("job", v.toJson().toString()) }.apply()
         }
+
+    // ---- 順番待ちの予約 ----
+
+    /** 前の作成が終わるのを待っている予約の ID。同じ時刻の予約が重なったときに使う */
+    var queuedSchedules: List<String>
+        get() = (prefs.getString("queued_schedules", "") ?: "").split(',').filter { it.isNotEmpty() }
+        set(v) = prefs.edit().putString("queued_schedules", v.joinToString(",")).apply()
 
     // ---- 下書き ----
 

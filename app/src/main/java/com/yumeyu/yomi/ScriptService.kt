@@ -57,8 +57,11 @@ class ScriptService : Service() {
             ACTION_START -> {
                 val mode = Script.Mode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: Script.Mode.Monologue.name)
                 val material = intent.getStringExtra(EXTRA_MATERIAL).orEmpty()
-                if (worker == null && store.job == null) start(mode, material)
+                if (worker == null && store.job == null) {
+                    start(ScriptStore.Job.new(mode, material, settings.owuiModel(mode), autoEpisode = settings.scriptAutoEpisode))
+                }
             }
+            ACTION_START_SCHEDULED -> intent.getStringExtra(EXTRA_SCHEDULE_ID)?.let { startScheduled(it) }
             ACTION_RESUME -> if (worker == null) store.job?.let { run(it) }
             ACTION_CANCEL -> cancel()
         }
@@ -66,12 +69,61 @@ class ScriptService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun start(mode: Script.Mode, material: String) {
-        val model = settings.owuiModel(mode)
-        if (model.isBlank() || material.isBlank()) return
-        val job = ScriptStore.Job.new(mode, material, model)
+    private fun start(job: ScriptStore.Job) {
+        if (job.model.isBlank() || job.material.isBlank()) return
         store.job = job
         run(job)
+    }
+
+    /** 予約の時刻が来た。ほかの台本を作っている最中なら、順番待ちに入れて後で作る */
+    private fun startScheduled(scheduleId: String) {
+        if (worker != null || store.job != null) {
+            if (scheduleId !in store.queuedSchedules) store.queuedSchedules = store.queuedSchedules + scheduleId
+            return
+        }
+        val s = ScheduleStore.get(this).get(scheduleId) ?: return
+        val model = settings.owuiModel(s.mode)
+        if (model.isBlank() || s.material.isBlank()) {
+            notifyResult("予約の台本を作れませんでした", "${s.mode.label}用のモデルか題材が空です")
+            return
+        }
+        start(
+            ScriptStore.Job.new(
+                s.mode, s.material, model,
+                autoEpisode = true,
+                voices = ScriptStore.Job.EpisodeVoices(s.voice, s.voiceA, s.voiceB),
+                scheduleId = s.id,
+            )
+        )
+    }
+
+    /** 順番待ちの予約があれば、次を始める */
+    private fun startNextQueued(): Boolean {
+        while (true) {
+            val next = store.queuedSchedules.firstOrNull() ?: return false
+            store.queuedSchedules = store.queuedSchedules.drop(1)
+            startScheduled(next)
+            if (worker != null) return true
+        }
+    }
+
+    /** できた台本からエピソードを作り、音声の作成を始める。作ったエピソードを返す */
+    private fun makeEpisode(job: ScriptStore.Job, script: String): Episode? {
+        val v = job.voices ?: ScriptStore.Job.EpisodeVoices(settings.voice, settings.voiceA, settings.voiceB)
+        val episode = EpisodeStore.get(this).create(
+            script, settings.model, v.voice, v.voiceA, v.voiceB, notifyWhenDone = true,
+        ) ?: return null
+        // この前面サービスが動いている間は、裏からでも次の前面サービスを始められる（はず）。
+        // 断られたら、エピソードだけ残して、アプリを開いたときに続きを作ってもらう
+        try {
+            GenerateService.enqueue(this, episode.id)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "could not start GenerateService", e)
+            EpisodeStore.get(this).update(episode.id) {
+                it.copy(error = "音声の作成を始められませんでした。アプリで「続きを作る」を押してください")
+            }
+        }
+        return episode
     }
 
     /** 仕事を進める。チャットがまだ無ければ作って生成を頼み、あとは終わるまで見に行く */
@@ -119,10 +171,17 @@ class ScriptService : Service() {
                     )
                 )
                 if (settings.owuiDeleteChats) client.deleteChat(chatId)
-                notifyResult(
-                    "台本ができました（${formatElapsed(elapsedMs)}）",
-                    script.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(),
-                )
+                val firstLine = script.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+                val episode = if (job.autoEpisode) makeEpisode(job, script) else null
+                if (episode != null) {
+                    notifyResult(
+                        "台本ができました（${formatElapsed(elapsedMs)}）。音声を作っています",
+                        episode.title,
+                        MainActivity.openEpisodeIntent(this@ScriptService, episode.id),
+                    )
+                } else {
+                    notifyResult("台本ができました（${formatElapsed(elapsedMs)}）", firstLine)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -132,7 +191,7 @@ class ScriptService : Service() {
             store.job = null
             _progress.value = null
             worker = null
-            stop()
+            if (!startNextQueued()) stop()
         }
     }
 
@@ -235,13 +294,13 @@ class ScriptService : Service() {
         return b.build()
     }
 
-    private fun notifyResult(title: String, text: String) {
+    private fun notifyResult(title: String, text: String, open: PendingIntent = openApp()) {
         val n = NotificationCompat.Builder(this, CHANNEL_RESULT)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(openApp())
+            .setContentIntent(open)
             .build()
         getSystemService(NotificationManager::class.java).notify(RESULT_NOTIFICATION_ID, n)
     }
@@ -290,6 +349,8 @@ class ScriptService : Service() {
         private const val ACTION_START = "com.yumeyu.yomi.SCRIPT_START"
         private const val ACTION_RESUME = "com.yumeyu.yomi.SCRIPT_RESUME"
         private const val ACTION_CANCEL = "com.yumeyu.yomi.SCRIPT_CANCEL"
+        private const val ACTION_START_SCHEDULED = "com.yumeyu.yomi.SCRIPT_START_SCHEDULED"
+        private const val EXTRA_SCHEDULE_ID = "schedule_id"
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_MATERIAL = "material"
         private const val POLL_INTERVAL_MS = 10_000L
@@ -307,6 +368,22 @@ class ScriptService : Service() {
                     .putExtra(EXTRA_MODE, mode.name)
                     .putExtra(EXTRA_MATERIAL, material)
             )
+        }
+
+        /**
+         * 予約から始める。正確なアラームで起こされた直後なら、裏からでも前面サービスを始められる。
+         * 「今すぐ試す」で画面から呼んでもよい
+         */
+        fun startScheduled(context: Context, schedule: ScriptSchedule) {
+            try {
+                context.startForegroundService(
+                    Intent(context, ScriptService::class.java)
+                        .setAction(ACTION_START_SCHEDULED)
+                        .putExtra(EXTRA_SCHEDULE_ID, schedule.id)
+                )
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "could not start scheduled script", e)
+            }
         }
 
         /** 前回の仕事が残っていれば、続きを待つ（アプリを開いたときに呼ぶ） */

@@ -39,7 +39,14 @@ class EpisodeStore private constructor(context: Context) {
      * 文章からエピソードを作る。行の頭に【A】【B】が付いた掛け合いの台本なら、
      * 発言ごとに段落を分け（話し手をまたいでまとめない）、A を [voiceA]、B を [voiceB] で読む。
      */
-    fun create(text: String, model: String, voice: String, voiceA: String, voiceB: String): Episode? {
+    fun create(
+        text: String,
+        model: String,
+        voice: String,
+        voiceA: String,
+        voiceB: String,
+        notifyWhenDone: Boolean = false,
+    ): Episode? {
         val dialogue = Script.parseDialogue(text)
         val chunks = mutableListOf<String>()
         val chunkVoices = mutableListOf<String>()
@@ -63,6 +70,7 @@ class EpisodeStore private constructor(context: Context) {
             voice = if (dialogue == null) voice else voiceA,
             chunks = chunks,
             chunkVoices = chunkVoices,
+            notifyWhenDone = notifyWhenDone,
         )
         dir(episode.id).mkdirs()
         save(episode)
