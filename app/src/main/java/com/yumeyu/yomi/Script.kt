@@ -69,6 +69,16 @@ object Script {
         return if (tagged && lines.isNotEmpty()) lines else null
     }
 
+    /**
+     * 掛け合いの台本で、最初の話し手の印（【A】・【B】など）の行より前を取り除く。
+     * モデルが台本の前に「まず検索します」のような準備の言葉を書くことがあるため。印の付いた行が無ければ null
+     */
+    fun dropPreamble(text: String): String? {
+        val lines = text.lines()
+        val first = lines.indexOfFirst { TAG.containsMatchIn(it) }
+        return if (first < 0) null else lines.drop(first).joinToString("\n").trim()
+    }
+
     private fun normalize(c: Char) = when (c) {
         'Ａ' -> 'A'
         'Ｂ' -> 'B'

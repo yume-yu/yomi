@@ -51,4 +51,21 @@ class ScriptTest {
             "<details type=\"tool_calls\" done=\"true\">ツール</details>\n【A】本文です。"
         assertEquals("【A】本文です。", Script.clean(content))
     }
+
+    @Test
+    fun dropPreambleRemovesLinesBeforeFirstTag() {
+        val text = "まずWeb検索で裏取りします。\n候補を確認します。\n【A】こんにちは。\n【B】よろしく。"
+        assertEquals("【A】こんにちは。\n【B】よろしく。", Script.dropPreamble(text))
+    }
+
+    @Test
+    fun dropPreambleKeepsTextStartingWithTag() {
+        val text = "【B】昨日はどうだった？\n\n【A】8本です。"
+        assertEquals(text, Script.dropPreamble(text))
+    }
+
+    @Test
+    fun dropPreambleReturnsNullWithoutTags() {
+        assertNull(Script.dropPreamble("ツールが接続されていません。\nどうしますか？"))
+    }
 }

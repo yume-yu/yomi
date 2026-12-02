@@ -156,8 +156,13 @@ class ScriptService : Service() {
                 }
                 val chatId = job.chatId!!
                 val message = waitUntilDone(client, job, chatId)
-                val script = Script.clean(message.content)
-                if (script.isBlank()) throw IllegalStateException("台本が空でした")
+                val cleaned = Script.clean(message.content)
+                if (cleaned.isBlank()) throw IllegalStateException("台本が空でした")
+                // 予約の掛け合いは、台本の前に漏れた準備の言葉（「まず検索します」など）を落とす。
+                // 印の付いた行が無ければ台本になっていないので、下書きには残すがエピソードにはしない
+                val scheduledDialogue = job.scheduleId != null && job.mode == Script.Mode.Dialogue
+                val trimmed = if (scheduledDialogue) Script.dropPreamble(cleaned) else cleaned
+                val script = trimmed ?: cleaned
                 val elapsedMs = System.currentTimeMillis() - job.startedAt
                 store.addDraft(
                     ScriptStore.Draft(
@@ -172,8 +177,13 @@ class ScriptService : Service() {
                 )
                 if (settings.owuiDeleteChats) client.deleteChat(chatId)
                 val firstLine = script.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-                val episode = if (job.autoEpisode) makeEpisode(job, script) else null
-                if (episode != null) {
+                val episode = if (job.autoEpisode && trimmed != null) makeEpisode(job, script) else null
+                if (trimmed == null) {
+                    notifyResult(
+                        "台本の形になっていなかったので、エピソードにしませんでした",
+                        firstLine,
+                    )
+                } else if (episode != null) {
                     notifyResult(
                         "台本ができました（${formatElapsed(elapsedMs)}）。音声を作っています",
                         episode.title,
