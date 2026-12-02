@@ -218,7 +218,9 @@ fun EpisodeScreen(
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmRegenerate by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
+    /** 書き出し中の形式と進み具合。null なら書き出していない */
+    var exporting by remember { mutableStateOf<ExportProgress?>(null) }
+    var exportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -279,25 +281,31 @@ fun EpisodeScreen(
                             text = { Text("入力欄へ") },
                             onClick = { menuOpen = false; onRestoreText() },
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (exporting) "保存中…" else "ダウンロードへ") },
-                            enabled = episode.isComplete && !exporting,
-                            onClick = {
-                                menuOpen = false
-                                exporting = true
-                                scope.launch {
-                                    val msg = try {
-                                        "ダウンロードに保存しました: " + Export.saveToDownloads(context, episode)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        "保存できませんでした: ${e.message}"
+                        Export.Format.entries.forEach { format ->
+                            DropdownMenuItem(
+                                text = { Text("ダウンロードへ（${format.label}）") },
+                                enabled = episode.isComplete && exporting == null,
+                                onClick = {
+                                    menuOpen = false
+                                    exporting = ExportProgress(format, 0, episode.chunks.size)
+                                    exportJob = scope.launch {
+                                        val msg = try {
+                                            "ダウンロードに保存しました: " +
+                                                Export.saveToDownloads(context, episode, format) { done, total ->
+                                                    exporting = ExportProgress(format, done, total)
+                                                }
+                                        } catch (e: CancellationException) {
+                                            "保存をやめました"
+                                        } catch (e: Exception) {
+                                            "保存できませんでした: ${e.message}"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        exporting = null
+                                        exportJob = null
                                     }
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    exporting = false
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("音声を作り直す") },
                             enabled = status == GenStatus.Idle && episode.ready > 0,
@@ -388,6 +396,10 @@ fun EpisodeScreen(
         )
     }
 
+    exporting?.let { p ->
+        ExportProgressDialog(p, onCancel = { exportJob?.cancel() })
+    }
+
     if (confirmRegenerate) {
         AlertDialog(
             onDismissRequest = { confirmRegenerate = false },
@@ -428,6 +440,44 @@ fun EpisodeScreen(
 }
 
 // ---- 部品 ----
+
+data class ExportProgress(val format: Export.Format, val done: Int, val total: Int)
+
+/**
+ * 書き出し中に画面を覆うダイアログ。M4A の変換は数十秒かかり、ページを離れると止まるので、
+ * 終わるまでほかの操作をさせない（戻るボタンやダイアログの外のタップでも閉じない）
+ */
+@Composable
+private fun ExportProgressDialog(progress: ExportProgress, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+        title = { Text("${progress.format.label} で保存しています") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (progress.format == Export.Format.M4a) {
+                    LinearProgressIndicator(
+                        progress = { if (progress.total == 0) 0f else progress.done.toFloat() / progress.total },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "変換中 ${progress.done} / ${progress.total} 段落",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("やめる") }
+        },
+    )
+}
 
 /**
  * エピソード全体を 1 本の時間軸にしたシークバー。

@@ -14,7 +14,9 @@
   - 続きから再生、シークバー、10 秒戻し・送り（通知のミュージックコントロールにも出る）
   - スクリプトは再生中の段落に合わせてスクロールし、段落をタップするとそこから再生
   - 一覧とページに、長さとファイルサイズを表示
-  - ページの「ダウンロードへ」で、1 本の Ogg Opus（`.ogg`）にして端末の「ダウンロード」に保存（Android 10 以降）
+  - ページの ⋮ の「ダウンロードへ」で、1 本の音声にして端末の「ダウンロード」に保存（Android 10 以降）
+    - Ogg Opus（`.ogg`）: 再エンコードなしで詰め直す。小さく、すぐ終わる
+    - M4A（AAC-LC 48kbps）: iPhone や Mac でも再生できる。端末で変換するので、12 分のエピソードで 25 秒ほどかかる
 - **その場で読みを直す**: エピソードの段落を長押しして、speech-proxy の読み辞書にルールを足し、その段落だけ作り直す
 - **音声を作り直す**: エピソードのページの ⋮ から、今の読み辞書で全段落の音声を作り直す（辞書を更新したあと、前に作ったエピソードに反映するとき）
 - **読み辞書の編集**: speech-proxy の辞書編集画面（`/dict/ui`）をアプリ内で開く
@@ -140,7 +142,7 @@ speech.cpp の前に立つ中継サーバーです。OpenWebUI や LiveKit な�
 | `ProcessTextActivity.kt` | 文字選択メニュー「Yomiあげる」 |
 | `TtsClient.kt` | speech-proxy から音声を取得し、キャッシュする |
 | `Voices.kt` | サーバーで使える声の一覧と、声を選ぶチップ |
-| `Export.kt` | エピソードの音声を 1 本の Ogg Opus に詰め直して保存する |
+| `Export.kt` / `Aac.kt` | エピソードの音声を 1 本の Ogg Opus に詰め直す・M4A（AAC）に変換して保存する |
 | `TextSplitter.kt` | 文章を読み上げ用の段落に分ける |
 | `DictClient.kt` / `FixReading.kt` / `DictActivity.kt` | 読み辞書の API、その場で読みを直す、辞書の編集画面 |
 | `OpenWebUiClient.kt` / `ScriptService.kt` / `ScriptStore.kt` | OpenWebUI に台本を作らせて待つ、作成中の仕事と下書きの保存 |

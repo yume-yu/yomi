@@ -9,48 +9,79 @@ import android.text.format.DateFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
 /**
- * エピソードの音声を 1 つの Ogg Opus のファイルにして、端末の「ダウンロード」に置く。
+ * エピソードの音声を 1 つのファイルにして、端末の「ダウンロード」に置く。
  *
- * 段落ごとのファイルをそのままつなぐ（Ogg の連結）と、長さが正しく出ない・最初の段落で止まる
- * プレイヤーがあるので、Opus のパケットを取り出して 1 本のストリームに詰め直す（再エンコードはしない）。
+ * - Ogg Opus: 段落ごとのファイルをそのままつなぐ（Ogg の連結）と、長さが正しく出ない・最初の段落で止まる
+ *   プレイヤーがあるので、Opus のパケットを取り出して 1 本のストリームに詰め直す（再エンコードはしない）。
+ * - M4A（AAC）: iPhone や Mac などでも再生できる形。端末でエンコードし直す（[Aac]）。
  */
 object Export {
+    enum class Format(val label: String, val extension: String, val mime: String) {
+        Ogg("Ogg Opus", "ogg", "audio/ogg"),
+        M4a("M4A（AAC）", "m4a", "audio/mp4"),
+    }
+
     /** 保存したファイルの名前を返す */
-    suspend fun saveToDownloads(context: Context, episode: Episode): String = withContext(Dispatchers.IO) {
+    suspend fun saveToDownloads(
+        context: Context,
+        episode: Episode,
+        format: Format = Format.Ogg,
+        /** M4A のとき、変換し終えた段落の数（と全体の数）を知らせる */
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): String = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < 29) throw IOException("Android 10 以降でのみ保存できます")
         if (!episode.isComplete) throw IOException("音声がまだできあがっていません")
         val store = EpisodeStore.get(context)
-        val chunks = episode.chunks.indices.map { store.chunkFile(episode.id, it).readBytes() }
+        val files = episode.chunks.indices.map { store.chunkFile(episode.id, it) }
+        // M4A はエンコードに時間がかかるので、先に一時ファイルに作ってから「ダウンロード」に写す
+        val encoded = if (format == Format.M4a) {
+            File(context.cacheDir, "export-${episode.id}.m4a").also {
+                it.delete()
+                try {
+                    Aac.encode(files, it) { done -> onProgress(done, files.size) }
+                } catch (e: Throwable) {
+                    it.delete()
+                    throw e
+                }
+            }
+        } else {
+            null
+        }
 
-        val name = fileName(episode)
+        val name = fileName(episode, format)
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, "audio/ogg")
+            put(MediaStore.Downloads.MIME_TYPE, format.mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("ダウンロードにファイルを作れませんでした")
         try {
-            resolver.openOutputStream(uri)?.use { out -> OggOpus.concat(chunks, episode.title, out) }
-                ?: throw IOException("ファイルを開けませんでした")
+            resolver.openOutputStream(uri)?.use { out ->
+                if (encoded != null) encoded.inputStream().use { it.copyTo(out) }
+                else OggOpus.concat(files.map { it.readBytes() }, episode.title, out)
+            } ?: throw IOException("ファイルを開けませんでした")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(uri, null, null)
             throw e
+        } finally {
+            encoded?.delete()
         }
         name
     }
 
-    private fun fileName(episode: Episode): String {
+    private fun fileName(episode: Episode, format: Format): String {
         val date = DateFormat.format("yyyyMMdd-HHmm", episode.createdAt)
         val title = episode.title.replace(Regex("""[\\/:*?"<>|\s]+"""), "_").trim('_').take(30)
-        return "Yomi_${date}_$title.ogg"
+        return "Yomi_${date}_$title.${format.extension}"
     }
 }
 
