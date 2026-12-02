@@ -89,8 +89,8 @@ object Epub {
         val results = files.mapIndexed { i, f ->
             async {
                 limit.withPermit {
-                    val out = File(dir, "$i.m4a")
-                    Aac.encode(listOf(f), out)
+                    // 読み込んだ AAC の段落は、そのまま使う
+                    val out = if (f.extension == "m4a") f else File(dir, "$i.m4a").also { Aac.encode(listOf(f), it) }
                     onProgress(done.incrementAndGet(), files.size)
                     out to GenerateService.probeDurationMs(out)
                 }
@@ -204,6 +204,83 @@ $pars
         .put("audio", JSONArray(episode.chunks.indices.map { audioPath(it, audio) }))
         .put("resumeIndex", episode.resumeIndex)
         .put("resumePositionMs", episode.resumePositionMs)
+
+    /** 読み込んだ結果。[existing] なら、同じエピソードがすでにあったので取り込んでいない */
+    data class Imported(val episode: Episode, val existing: Boolean)
+
+    /**
+     * Yomi で書き出した EPUB を読み込み、エピソードとして取り込む。
+     * 元の文章や声は `yomi/episode.json` にしかないので、それが無い EPUB（ほかのアプリで作ったもの）は読めない
+     */
+    suspend fun import(context: Context, uri: android.net.Uri): Imported = withContext(Dispatchers.IO) {
+        val temp = File(context.cacheDir, "import-${System.nanoTime()}.epub")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input -> temp.outputStream().use { input.copyTo(it) } }
+                ?: throw java.io.IOException("ファイルを開けませんでした")
+            java.util.zip.ZipFile(temp).use { zip -> importZip(context, zip) }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun importZip(context: Context, zip: java.util.zip.ZipFile): Imported {
+        fun text(name: String): String = zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readBytes().decodeToString() } }
+            ?: throw java.io.IOException("EPUB の中に $name がありません")
+        if (zip.getEntry("mimetype")?.let { text("mimetype").trim() } != "application/epub+zip") {
+            throw java.io.IOException("EPUB ではありません")
+        }
+        // container.xml → package.opf の場所。Yomi の情報は package.opf と同じ階層の yomi/episode.json
+        val opfPath = Regex("""full-path="([^"]+)"""").find(text("META-INF/container.xml"))?.groupValues?.get(1)
+            ?: throw java.io.IOException("EPUB の目次が見つかりません")
+        val base = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+        val json = zip.getEntry(base + "yomi/episode.json")
+            ?.let { JSONObject(text(base + "yomi/episode.json")) }
+            ?: throw java.io.IOException("Yomi で書き出した EPUB ではありません（yomi/episode.json がありません）")
+        if (json.optString("format") != "yomi-episode") throw java.io.IOException("Yomi のエピソードの形式ではありません")
+        if (json.optInt("version") > 1) throw java.io.IOException("新しい版の Yomi で書き出されたので読めません。Yomi を更新してください")
+
+        fun strings(key: String) = json.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        fun longs(key: String) = json.optJSONArray(key)?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty()
+        val chunks = strings("chunks")
+        val audio = strings("audio")
+        if (chunks.isEmpty() || audio.size != chunks.size) throw java.io.IOException("段落と音声の数が合いません")
+
+        val id = json.getString("id")
+        val store = EpisodeStore.get(context)
+        store.get(id)?.let { return Imported(it, existing = true) }
+
+        val durations = longs("durationsMs")
+        val episode = Episode(
+            id = id,
+            createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+            text = json.optString("text").ifEmpty { chunks.joinToString("\n") },
+            model = json.optString("model"),
+            voice = json.optString("voice"),
+            chunks = chunks,
+            chunkVoices = strings("chunkVoices"),
+            ready = chunks.size,
+            durationsMs = durations,
+            sizesBytes = audio.map { zip.getEntry(base + it)?.size ?: 0L },
+            resumeIndex = json.optInt("resumeIndex").coerceIn(0, chunks.size - 1),
+            resumePositionMs = json.optLong("resumePositionMs"),
+        )
+        val imported = store.import(episode) { dir ->
+            audio.forEachIndexed { i, path ->
+                val ext = when (path.substringAfterLast('.').lowercase()) {
+                    "opus", "ogg" -> "ogg"
+                    "m4a", "mp4", "aac" -> "m4a"
+                    else -> throw java.io.IOException("対応していない音声の形式です: $path")
+                }
+                val entry = zip.getEntry(base + path) ?: throw java.io.IOException("音声がありません: $path")
+                File(dir, "$i.$ext").outputStream().use { out -> zip.getInputStream(entry).use { it.copyTo(out) } }
+            }
+        }
+        // 長さが書かれていなければ、ファイルから測る
+        val fixed = if (durations.size == chunks.size) imported else store.update(id) { e ->
+            e.copy(durationsMs = chunks.indices.map { GenerateService.probeDurationMs(store.chunkFile(id, it)) })
+        } ?: imported
+        return Imported(fixed, existing = false)
+    }
 
     private const val CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">

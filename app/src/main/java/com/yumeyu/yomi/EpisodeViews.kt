@@ -1,6 +1,8 @@
 package com.yumeyu.yomi
 
 import android.content.Context
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
@@ -153,18 +155,69 @@ fun EpisodesTab(
     actions: EpisodeActions,
     onOpen: (Episode) -> Unit,
 ) {
-    if (episodes.isEmpty()) {
-        Text(
-            "「読み上げる」か「作るだけ」で作ったものがここに残ります。",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(16.dp),
-        )
-        return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    // EPUB を正しい種類で渡さないファイルアプリもあるので、zip や不明な種類も選べるようにしておく
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importing = true
+        scope.launch {
+            try {
+                val result = Epub.import(context, uri)
+                val msg = if (result.existing) "このエピソードはすでにあります" else "読み込みました"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                onOpen(result.episode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "読み込めませんでした: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                importing = false
+            }
+        }
     }
+    if (importing) {
+        AlertDialog(
+            onDismissRequest = {},
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            title = { Text("EPUB を読み込んでいます") },
+            text = { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {},
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (episodes.isEmpty()) "「読み上げる」か「作るだけ」で作ったものがここに残ります。" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = {
+                picker.launch(arrayOf("application/epub+zip", "application/zip", "application/octet-stream"))
+            }) { Text("EPUB を読み込む") }
+        }
+        EpisodeList(episodes, pending, playback, listState, actions, onOpen)
+    }
+}
+
+@Composable
+private fun EpisodeList(
+    episodes: List<Episode>,
+    pending: List<String>,
+    playback: PlaybackInfo?,
+    listState: LazyListState,
+    actions: EpisodeActions,
+    onOpen: (Episode) -> Unit,
+) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(episodes, key = { it.id }) { episode ->

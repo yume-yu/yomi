@@ -48,6 +48,9 @@ object Export {
         if (!episode.isComplete) throw IOException("音声がまだできあがっていません")
         val store = EpisodeStore.get(context)
         val files = episode.chunks.indices.map { store.chunkFile(episode.id, it) }
+        if (!format.converts && store.hasAacChunks(episode)) {
+            throw IOException("AAC の段落を含むので、Opus では書き出せません。AAC を選んでください")
+        }
         // 先に一時ファイルに作ってから「ダウンロード」に写す（途中で失敗・中止しても半端なファイルを残さない）
         val temp = File(context.cacheDir, "export-${episode.id}.${format.extension}")
         temp.delete()

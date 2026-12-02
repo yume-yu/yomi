@@ -33,7 +33,47 @@ class EpisodeStore private constructor(context: Context) {
 
     fun dir(id: String) = File(root, id)
 
-    fun chunkFile(id: String, index: Int) = File(dir(id), "$index.ogg")
+    /**
+     * 段落の音声ファイル。ふつうは speech-proxy から受け取った Ogg Opus（`0.ogg`）。
+     * AAC の EPUB から読み込んだ段落は `0.m4a` になる（作り直すと Ogg Opus に戻る）
+     */
+    fun chunkFile(id: String, index: Int): File {
+        val ogg = opusChunkFile(id, index)
+        if (ogg.exists()) return ogg
+        val m4a = File(dir(id), "$index.m4a")
+        return if (m4a.exists()) m4a else ogg
+    }
+
+    /** speech-proxy から受け取った音声を置く先（Ogg Opus） */
+    fun opusChunkFile(id: String, index: Int) = File(dir(id), "$index.ogg")
+
+    /** 段落の音声を消す（形式を問わず） */
+    fun deleteChunk(id: String, index: Int) {
+        File(dir(id), "$index.ogg").delete()
+        File(dir(id), "$index.m4a").delete()
+    }
+
+    /** AAC の段落を含むか（Opus のままでは書き出せない） */
+    fun hasAacChunks(episode: Episode): Boolean =
+        episode.chunks.indices.any { chunkFile(episode.id, it).extension == "m4a" }
+
+    /**
+     * よそで作ったエピソードを取り込む。[writeFiles] に一時ディレクトリを渡すので、そこに段落の音声を書くこと。
+     * 書き終えてから置き場所に移すので、途中で失敗しても半端なエピソードは残らない
+     */
+    fun import(episode: Episode, writeFiles: (File) -> Unit): Episode = synchronized(lock) {
+        if (dir(episode.id).exists()) throw IllegalStateException("同じエピソードがすでにあります")
+        val tmp = File(root, ".import-${episode.id}").apply { deleteRecursively(); mkdirs() }
+        try {
+            writeFiles(tmp)
+            if (!tmp.renameTo(dir(episode.id))) throw java.io.IOException("エピソードを保存できませんでした")
+        } finally {
+            tmp.deleteRecursively()
+        }
+        val imported = episode.consistentWithFiles()
+        save(imported)
+        imported
+    }
 
     /**
      * 文章からエピソードを作る。行の頭に【A】【B】が付いた掛け合いの台本なら、
@@ -91,7 +131,7 @@ class EpisodeStore private constructor(context: Context) {
      */
     fun resetAudio(id: String): Episode? = synchronized(lock) {
         val episode = get(id) ?: return null
-        for (i in episode.chunks.indices) chunkFile(id, i).delete()
+        for (i in episode.chunks.indices) deleteChunk(id, i)
         update(id) { it.copy(ready = 0, durationsMs = emptyList(), sizesBytes = emptyList(), error = null) }
     }
 

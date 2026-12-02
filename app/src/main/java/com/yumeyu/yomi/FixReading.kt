@@ -227,12 +227,14 @@ suspend fun regenerateChunk(context: Context, store: EpisodeStore, episode: Epis
     require(index < episode.ready) { "まだ作られていない段落です" }
     val server = Settings(context).serverUrl
     val dictVersion = DictClient.version(server)
-    val target = store.chunkFile(episode.id, index)
+    // 読み込んだ AAC の段落でも、作り直した音声は Ogg Opus で置く
+    val target = store.opusChunkFile(episode.id, index)
     val tmp = File(target.parentFile, "$index.ogg.new")
     withContext(Dispatchers.IO) { tmp.delete() }
     TtsClient(context).fetch(server, episode.model, episode.voiceOf(index), episode.chunks[index], tmp, dictVersion)
     val (duration, size) = withContext(Dispatchers.IO) {
         if (!tmp.renameTo(target)) throw IOException("音声を差し替えられません")
+        File(target.parentFile, "$index.m4a").delete()
         GenerateService.probeDurationMs(target) to target.length()
     }
     store.update(episode.id) { e ->

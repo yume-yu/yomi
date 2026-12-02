@@ -116,7 +116,7 @@ class GenerateService : Service() {
         for (i in start.ready until start.chunks.size) {
             val episode = store.get(id) ?: return
             notifyProgress(episode)
-            val dest = store.chunkFile(id, i)
+            val dest = store.opusChunkFile(id, i)
             try {
                 tts.fetch(server, episode.model, episode.voiceOf(i), episode.chunks[i], dest, dictVersion)
             } catch (e: CancellationException) {
