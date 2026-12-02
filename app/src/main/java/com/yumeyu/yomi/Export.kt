@@ -14,16 +14,26 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * エピソードの音声を 1 つのファイルにして、端末の「ダウンロード」に置く。
+ * エピソードを 1 つのファイルにして、端末の「ダウンロード」に置く。
  *
  * - Ogg Opus: 段落ごとのファイルをそのままつなぐ（Ogg の連結）と、長さが正しく出ない・最初の段落で止まる
  *   プレイヤーがあるので、Opus のパケットを取り出して 1 本のストリームに詰め直す（再エンコードはしない）。
  * - M4A（AAC）: iPhone や Mac などでも再生できる形。端末でエンコードし直す（[Aac]）。
+ * - EPUB 3: 文章と音声と段落ごとの時刻をまとめたもの（[Epub]）。Yomi 同士の受け渡しに使う。
  */
 object Export {
-    enum class Format(val label: String, val extension: String, val mime: String) {
-        Ogg("Ogg Opus", "ogg", "audio/ogg"),
-        M4a("M4A（AAC）", "m4a", "audio/mp4"),
+    enum class Format(
+        val label: String,
+        val description: String,
+        val extension: String,
+        val mime: String,
+        /** 音声を変換するので時間がかかる */
+        val converts: Boolean,
+    ) {
+        Ogg("Ogg Opus", "音声だけ。小さく、すぐ終わる", "ogg", "audio/ogg", false),
+        M4a("M4A（AAC）", "音声だけ。iPhone や Mac でも再生できる。変換に時間がかかる", "m4a", "audio/mp4", true),
+        EpubOpus("EPUB（Opus）", "台本と音声を一緒に。Yomi 同士の受け渡し用。すぐ終わる", "epub", "application/epub+zip", false),
+        EpubAac("EPUB（AAC）", "台本と音声を一緒に。Apple Books などでも聞ける。変換に時間がかかる", "epub", "application/epub+zip", true),
     }
 
     /** 保存したファイルの名前を返す */
@@ -31,51 +41,49 @@ object Export {
         context: Context,
         episode: Episode,
         format: Format = Format.Ogg,
-        /** M4A のとき、変換し終えた段落の数（と全体の数）を知らせる */
+        /** 変換するとき、変換し終えた段落の数（と全体の数）を知らせる */
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): String = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < 29) throw IOException("Android 10 以降でのみ保存できます")
         if (!episode.isComplete) throw IOException("音声がまだできあがっていません")
         val store = EpisodeStore.get(context)
         val files = episode.chunks.indices.map { store.chunkFile(episode.id, it) }
-        // M4A はエンコードに時間がかかるので、先に一時ファイルに作ってから「ダウンロード」に写す
-        val encoded = if (format == Format.M4a) {
-            File(context.cacheDir, "export-${episode.id}.m4a").also {
-                it.delete()
-                try {
-                    Aac.encode(files, it) { done -> onProgress(done, files.size) }
-                } catch (e: Throwable) {
-                    it.delete()
-                    throw e
-                }
+        // 先に一時ファイルに作ってから「ダウンロード」に写す（途中で失敗・中止しても半端なファイルを残さない）
+        val temp = File(context.cacheDir, "export-${episode.id}.${format.extension}")
+        temp.delete()
+        try {
+            when (format) {
+                Format.Ogg -> temp.outputStream().use { OggOpus.concat(files.map { it.readBytes() }, episode.title, it) }
+                Format.M4a -> Aac.encode(files, temp) { done -> onProgress(done, files.size) }
+                Format.EpubOpus -> Epub.write(context, episode, files, Epub.Audio.Opus, temp, onProgress)
+                Format.EpubAac -> Epub.write(context, episode, files, Epub.Audio.Aac, temp, onProgress)
             }
-        } else {
-            null
+            val name = fileName(episode, format)
+            copyToDownloads(context, temp, name, format.mime)
+            name
+        } finally {
+            temp.delete()
         }
+    }
 
-        val name = fileName(episode, format)
+    private fun copyToDownloads(context: Context, file: File, name: String, mime: String) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, format.mime)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("ダウンロードにファイルを作れませんでした")
         try {
-            resolver.openOutputStream(uri)?.use { out ->
-                if (encoded != null) encoded.inputStream().use { it.copyTo(out) }
-                else OggOpus.concat(files.map { it.readBytes() }, episode.title, out)
-            } ?: throw IOException("ファイルを開けませんでした")
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("ファイルを開けませんでした")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(uri, null, null)
             throw e
-        } finally {
-            encoded?.delete()
         }
-        name
     }
 
     private fun fileName(episode: Episode, format: Format): String {

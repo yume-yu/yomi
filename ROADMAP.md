@@ -85,6 +85,8 @@
 > - 2026-12-02: M4A（AAC-LC 48kbps）でも保存できるようにした（`Aac.kt`、端末の MediaCodec だけで変換）。
 >   iOS・macOS への移植を見据え、Yomi 同士の受け渡しは EPUB 3 のメディアオーバーレイ（文章＋音声＋段落ごとの時刻）で行う。
 >   音声は Ogg Opus と AAC の両方に対応する。次はその書き出し、続いて読み込み。
+> - 2026-12-02: EPUB 3 の書き出しを入れた（`Epub.kt`）。段落ごとの音声ファイル＋SMIL、読み込み用に `yomi/episode.json` を同梱。
+>   epubcheck と Apple Books での確認はまだ。次は読み込み。
 >
 > **設計メモ**
 > - 音声は `cacheDir` ではなく `filesDir` の下にエピソードごとに保存する（`cacheDir` は OS に消されることがある）。

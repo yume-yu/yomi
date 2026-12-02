@@ -19,6 +19,10 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -221,9 +225,29 @@ fun EpisodeScreen(
     /** 書き出し中の形式と進み具合。null なら書き出していない */
     var exporting by remember { mutableStateOf<ExportProgress?>(null) }
     var exportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var choosingExport by remember { mutableStateOf(false) }
+
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    fun startExport(format: Export.Format) {
+        exporting = ExportProgress(format, 0, episode.chunks.size)
+        exportJob = scope.launch {
+            val msg = try {
+                "ダウンロードに保存しました: " +
+                    Export.saveToDownloads(context, episode, format) { done, total ->
+                        exporting = ExportProgress(format, done, total)
+                    }
+            } catch (e: CancellationException) {
+                "保存をやめました"
+            } catch (e: Exception) {
+                "保存できませんでした: ${e.message}"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            exporting = null
+            exportJob = null
+        }
+    }
     /** 読みを直している段落。null なら閉じている */
     var fixIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -281,31 +305,11 @@ fun EpisodeScreen(
                             text = { Text("入力欄へ") },
                             onClick = { menuOpen = false; onRestoreText() },
                         )
-                        Export.Format.entries.forEach { format ->
-                            DropdownMenuItem(
-                                text = { Text("ダウンロードへ（${format.label}）") },
-                                enabled = episode.isComplete && exporting == null,
-                                onClick = {
-                                    menuOpen = false
-                                    exporting = ExportProgress(format, 0, episode.chunks.size)
-                                    exportJob = scope.launch {
-                                        val msg = try {
-                                            "ダウンロードに保存しました: " +
-                                                Export.saveToDownloads(context, episode, format) { done, total ->
-                                                    exporting = ExportProgress(format, done, total)
-                                                }
-                                        } catch (e: CancellationException) {
-                                            "保存をやめました"
-                                        } catch (e: Exception) {
-                                            "保存できませんでした: ${e.message}"
-                                        }
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                        exporting = null
-                                        exportJob = null
-                                    }
-                                },
-                            )
-                        }
+                        DropdownMenuItem(
+                            text = { Text("書き出す…") },
+                            enabled = episode.isComplete && exporting == null,
+                            onClick = { menuOpen = false; choosingExport = true },
+                        )
                         DropdownMenuItem(
                             text = { Text("音声を作り直す") },
                             enabled = status == GenStatus.Idle && episode.ready > 0,
@@ -396,6 +400,13 @@ fun EpisodeScreen(
         )
     }
 
+    if (choosingExport) {
+        ExportChooser(
+            onChoose = { choosingExport = false; startExport(it) },
+            onDismiss = { choosingExport = false },
+        )
+    }
+
     exporting?.let { p ->
         ExportProgressDialog(p, onCancel = { exportJob?.cancel() })
     }
@@ -441,6 +452,62 @@ fun EpisodeScreen(
 
 // ---- 部品 ----
 
+/**
+ * 書き出す形式を選ぶダイアログ。「何を入れるか（音声だけ・台本付きの EPUB）」と
+ * 「音声の形式（Opus・AAC）」の組み合わせで選ぶ
+ */
+@Composable
+private fun ExportChooser(onChoose: (Export.Format) -> Unit, onDismiss: () -> Unit) {
+    var epub by remember { mutableStateOf(false) }
+    var aac by remember { mutableStateOf(false) }
+    val format = when {
+        epub && aac -> Export.Format.EpubAac
+        epub -> Export.Format.EpubOpus
+        aac -> Export.Format.M4a
+        else -> Export.Format.Ogg
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("書き出す") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("中身", style = MaterialTheme.typography.titleSmall)
+                ChoiceRow("音声だけ", "1 本の音声ファイル", selected = !epub) { epub = false }
+                ChoiceRow("台本と音声（EPUB）", "段落ごとの時刻付き。Yomi 同士の受け渡しや Apple Books 用", selected = epub) { epub = true }
+                Spacer(Modifier.height(8.dp))
+                Text("音声の形式", style = MaterialTheme.typography.titleSmall)
+                ChoiceRow("Opus", "小さく、すぐ終わる。Apple の端末では再生できないことがある", selected = !aac) { aac = false }
+                ChoiceRow("AAC", "iPhone や Mac でも再生できる。サイズは約 2 倍で、変換に時間がかかる", selected = aac) { aac = true }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "端末の「ダウンロード」に .${format.extension} で保存します。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onChoose(format) }) { Text("書き出す") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
+}
+
+@Composable
+private fun ChoiceRow(label: String, description: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(modifier = Modifier.padding(start = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 data class ExportProgress(val format: Export.Format, val done: Int, val total: Int)
 
 /**
@@ -458,7 +525,7 @@ private fun ExportProgressDialog(progress: ExportProgress, onCancel: () -> Unit)
         title = { Text("${progress.format.label} で保存しています") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (progress.format == Export.Format.M4a) {
+                if (progress.format.converts) {
                     LinearProgressIndicator(
                         progress = { if (progress.total == 0) 0f else progress.done.toFloat() / progress.total },
                         modifier = Modifier.fillMaxWidth(),
