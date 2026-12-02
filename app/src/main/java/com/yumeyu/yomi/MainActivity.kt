@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
@@ -363,6 +364,24 @@ private fun InputTab(
     var showScript by remember { mutableStateOf(false) }
     val scriptProgress by ScriptService.progress.collectAsState()
     val drafts by remember { ScriptStore.get(context) }.drafts.collectAsState()
+    /** 再生中（一時停止中を含む）のエピソード。何も鳴っていなければ「止める」は押せない */
+    val playing by SpeakService.playingEpisodeId.collectAsState()
+    /** 「すべて削除」の確認中の下書き。押した時点で見えていたものだけを消す */
+    var confirmDeleteDrafts by remember { mutableStateOf<List<String>?>(null) }
+    confirmDeleteDrafts?.let { ids ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDrafts = null },
+            title = { Text("下書きをすべて削除しますか？") },
+            text = { Text("${ids.size} 件の下書きを削除します。エピソードは消えません。") },
+            confirmButton = {
+                TextButton(
+                    onClick = { ScriptStore.get(context).deleteDrafts(ids); confirmDeleteDrafts = null },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("削除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteDrafts = null }) { Text("やめる") } },
+        )
+    }
 
     if (showScript) {
         ScriptDialog(material = text, onDismiss = { showScript = false })
@@ -455,7 +474,7 @@ private fun InputTab(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = onSpeak, enabled = text.isNotBlank()) { Text("読み上げる") }
             OutlinedButton(onClick = onGenerateOnly, enabled = text.isNotBlank()) { Text("作るだけ") }
-            OutlinedButton(onClick = onStop) { Text("止める") }
+            OutlinedButton(onClick = onStop, enabled = playing != null) { Text("止める") }
             Spacer(modifier = Modifier.weight(1f))
             IconButton(onClick = onOpenSchedules) {
                 Icon(YomiIcons.Schedule, contentDescription = "定時に作る")
@@ -466,7 +485,10 @@ private fun InputTab(
             ScriptProgressCard(p, onCancel = { ScriptService.cancel(context) })
         }
         if (drafts.isNotEmpty()) {
-            Text("台本の下書き", style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("台本の下書き", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { confirmDeleteDrafts = drafts.map { it.id } }) { Text("すべて削除") }
+            }
             drafts.forEach { draft ->
                 DraftCard(
                     draft = draft,

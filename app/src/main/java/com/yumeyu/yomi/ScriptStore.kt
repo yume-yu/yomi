@@ -150,6 +150,12 @@ class ScriptStore private constructor(context: Context) {
         _drafts.value = loadDrafts()
     }
 
+    /** まとめて消す。確認のあいだに増えた下書きまで消さないよう、消すものは id で渡す */
+    fun deleteDrafts(ids: Collection<String>) = synchronized(this) {
+        ids.forEach { File(draftDir, "$it.json").delete() }
+        _drafts.value = loadDrafts()
+    }
+
     private fun loadDrafts(): List<Draft> =
         draftDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
             .mapNotNull { runCatching { Draft.fromJson(JSONObject(it.readText())) }.getOrNull() }
