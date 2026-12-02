@@ -123,6 +123,14 @@ class EpisodeActions(private val context: Context, private val store: EpisodeSto
 
     fun cancel(episode: Episode) = GenerateService.cancel(context, episode.id)
 
+    /** 音声をすべて今の読み辞書で作り直す。聞いている途中なら止める */
+    fun regenerateAll(episode: Episode) {
+        if (episode.id in store.pending.value) return
+        if (SpeakService.playingEpisodeId.value == episode.id) SpeakService.stop(context)
+        store.resetAudio(episode.id) ?: return
+        GenerateService.enqueue(context, episode.id)
+    }
+
     fun delete(episode: Episode) {
         if (SpeakService.playingEpisodeId.value == episode.id) SpeakService.stop(context)
         if (episode.id in store.pending.value) GenerateService.cancel(context, episode.id)
@@ -209,6 +217,7 @@ fun EpisodeScreen(
     onRestoreText: () -> Unit,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmRegenerate by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -288,6 +297,11 @@ fun EpisodeScreen(
                                     exporting = false
                                 }
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("音声を作り直す") },
+                            enabled = status == GenStatus.Idle && episode.ready > 0,
+                            onClick = { menuOpen = false; confirmRegenerate = true },
                         )
                         DropdownMenuItem(
                             text = { Text("削除", color = MaterialTheme.colorScheme.error) },
@@ -370,6 +384,27 @@ fun EpisodeScreen(
             onFixed = {
                 fixIndex = null
                 actions.restartFrom(episode, index)
+            },
+        )
+    }
+
+    if (confirmRegenerate) {
+        AlertDialog(
+            onDismissRequest = { confirmRegenerate = false },
+            title = { Text("音声を作り直しますか？") },
+            text = {
+                Text(
+                    "今の読み辞書で、すべての段落の音声を作り直します。今の音声は消え、" +
+                        "作り直した段落から順に聞けるようになります。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmRegenerate = false; actions.regenerateAll(episode) }) {
+                    Text("作り直す")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRegenerate = false }) { Text("やめる") }
             },
         )
     }

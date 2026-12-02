@@ -85,6 +85,16 @@ class EpisodeStore private constructor(context: Context) {
         next
     }
 
+    /**
+     * 音声をすべて捨てて、まだ何も作っていない状態に戻す（今の読み辞書で作り直すため）。
+     * 作成中のエピソードには使わないこと。続きから再生する位置は残す
+     */
+    fun resetAudio(id: String): Episode? = synchronized(lock) {
+        val episode = get(id) ?: return null
+        for (i in episode.chunks.indices) chunkFile(id, i).delete()
+        update(id) { it.copy(ready = 0, durationsMs = emptyList(), sizesBytes = emptyList(), error = null) }
+    }
+
     fun delete(id: String) = synchronized(lock) {
         dir(id).deleteRecursively()
         _episodes.update { list -> list.filterNot { it.id == id } }
