@@ -229,18 +229,19 @@ class SpeakService : MediaSessionService() {
     // ---- 使い捨て ----
 
     private fun speak(text: String) {
-        val chunks = TextSplitter.split(text)
+        val settings = Settings(this)
+        // 掛け合いの台本なら、エピソードと同じように【A】【B】で声を分ける（タグは読まない）
+        val chunks = Script.chunksWithVoices(text, settings.voice, settings.voiceA, settings.voiceB)
         if (chunks.isEmpty()) return
         stopSpeaking()
+        _speakingText.value = true
 
-        val settings = Settings(this)
         val server = settings.serverUrl
         val model = settings.model
-        val voice = settings.voice
 
         job = scope.launch {
             val dictVersion = DictClient.version(server)
-            for (chunk in chunks) {
+            for ((chunk, voice) in chunks) {
                 val file = try {
                     tts.fetch(server, model, voice, chunk, dictVersion = dictVersion)
                 } catch (e: CancellationException) {
@@ -368,6 +369,7 @@ class SpeakService : MediaSessionService() {
         appended = 0
         _playingEpisodeId.value = null
         _playback.value = null
+        _speakingText.value = false
         player.stop()
         player.clearMediaItems()
     }
@@ -380,6 +382,7 @@ class SpeakService : MediaSessionService() {
         saveProgress()
         _playingEpisodeId.value = null
         _playback.value = null
+        _speakingText.value = false
         scope.cancel()
         // 解放がタイムアウトすると ExoPlayer は再生エラーとして通知してくる。
         // 後片付け中のエラーは利用者に知らせる必要がないので、先にリスナーを外す。
@@ -422,6 +425,15 @@ class SpeakService : MediaSessionService() {
         /** 再生中（一時停止中を含む）のエピソード。画面の表示と、削除前に止めるのに使う */
         val playingEpisodeId: StateFlow<String?> = _playingEpisodeId.asStateFlow()
 
+        private val _speakingText = MutableStateFlow(false)
+
+        /**
+         * エピソードにしない読み上げ（[speak]）をしているか。読み終えても「止める」まで true のまま
+         * （段落を取りに行っている途中でも、再生が一度終わった状態になるので区別できない）
+         */
+        val speakingText: StateFlow<Boolean> = _speakingText.asStateFlow()
+
+        /** エピソードを作らずに、その場で読み上げる。音声はキャッシュに残るだけ */
         fun speak(context: Context, text: String) {
             context.startService(
                 Intent(context, SpeakService::class.java)

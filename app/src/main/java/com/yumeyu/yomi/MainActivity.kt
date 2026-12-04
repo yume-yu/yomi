@@ -35,6 +35,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.height
@@ -324,6 +327,10 @@ private fun MainScreen(settings: Settings, store: EpisodeStore, shared: Shared, 
                     onOpenSettings = { showSettings = true },
                     onOpenSchedules = { showSchedules = true },
                     onSpeak = { createEpisode(play = true) },
+                    onSpeakOnce = {
+                        save()
+                        SpeakService.speak(context, text)
+                    },
                     onGenerateOnly = {
                         createEpisode(play = false)
                         Toast.makeText(context, "作成を始めました", Toast.LENGTH_SHORT).show()
@@ -354,6 +361,7 @@ private fun InputTab(
     onOpenSettings: () -> Unit,
     onOpenSchedules: () -> Unit,
     onSpeak: () -> Unit,
+    onSpeakOnce: () -> Unit,
     onGenerateOnly: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -366,6 +374,10 @@ private fun InputTab(
     val drafts by remember { ScriptStore.get(context) }.drafts.collectAsState()
     /** 再生中（一時停止中を含む）のエピソード。何も鳴っていなければ「止める」は押せない */
     val playing by SpeakService.playingEpisodeId.collectAsState()
+    val speakingText by SpeakService.speakingText.collectAsState()
+    val settings = remember { Settings(context) }
+    /** 「読み上げる」でエピソードを作るか。切ればその場で読むだけで、一覧には残らない */
+    var keepEpisode by remember { mutableStateOf(settings.keepEpisode) }
     /** 「すべて削除」の確認中の下書き。押した時点で見えていたものだけを消す */
     var confirmDeleteDrafts by remember { mutableStateOf<List<String>?>(null) }
     confirmDeleteDrafts?.let { ids ->
@@ -471,10 +483,33 @@ private fun InputTab(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = keepEpisode,
+                    role = Role.Switch,
+                    onValueChange = { keepEpisode = it; settings.keepEpisode = it },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("エピソードに残す", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (keepEpisode) "読み上げた文章は、エピソードの一覧に残ります"
+                    else "その場で読むだけで、一覧には残しません",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(checked = keepEpisode, onCheckedChange = null)
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onSpeak, enabled = text.isNotBlank()) { Text("読み上げる") }
-            OutlinedButton(onClick = onGenerateOnly, enabled = text.isNotBlank()) { Text("作るだけ") }
-            OutlinedButton(onClick = onStop, enabled = playing != null) { Text("止める") }
+            Button(onClick = if (keepEpisode) onSpeak else onSpeakOnce, enabled = text.isNotBlank()) { Text("読み上げる") }
+            if (keepEpisode) {
+                OutlinedButton(onClick = onGenerateOnly, enabled = text.isNotBlank()) { Text("作るだけ") }
+            }
+            OutlinedButton(onClick = onStop, enabled = playing != null || speakingText) { Text("止める") }
             Spacer(modifier = Modifier.weight(1f))
             IconButton(onClick = onOpenSchedules) {
                 Icon(YomiIcons.Schedule, contentDescription = "定時に作る")

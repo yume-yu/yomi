@@ -87,27 +87,18 @@ class EpisodeStore private constructor(context: Context) {
         voiceB: String,
         notifyWhenDone: Boolean = false,
     ): Episode? {
-        val dialogue = Script.parseDialogue(text)
-        val chunks = mutableListOf<String>()
-        val chunkVoices = mutableListOf<String>()
-        if (dialogue == null) {
-            chunks += TextSplitter.split(text)
-        } else {
-            for (line in dialogue) {
-                // 最初のチャンクだけ短くして、声が出るまでの待ちを減らす
-                val parts = if (chunks.isEmpty()) TextSplitter.split(line.text)
-                else TextSplitter.split(line.text, firstMax = 100)
-                chunks += parts
-                chunkVoices += List(parts.size) { if (line.speaker == 'B') voiceB else voiceA }
-            }
-        }
+        val dialogue = Script.parseDialogue(text) != null
+        val split = Script.chunksWithVoices(text, voice, voiceA, voiceB)
+        val chunks = split.map { it.first }
+        // 一人語りは声を Episode.voice にまとめ、チャンクごとの声は持たない
+        val chunkVoices = if (dialogue) split.map { it.second } else emptyList()
         if (chunks.isEmpty()) return null
         val episode = Episode(
             id = UUID.randomUUID().toString(),
             createdAt = System.currentTimeMillis(),
             text = text,
             model = model,
-            voice = if (dialogue == null) voice else voiceA,
+            voice = if (dialogue) voiceA else voice,
             chunks = chunks,
             chunkVoices = chunkVoices,
             notifyWhenDone = notifyWhenDone,

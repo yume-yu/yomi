@@ -17,6 +17,11 @@ class Settings(context: Context) {
         get() = prefs.getString("voice", DEFAULT_VOICE) ?: DEFAULT_VOICE
         set(v) = prefs.edit().putString("voice", v.trim()).apply()
 
+    /** 読み上げタブの「読み上げる」でエピソードを作るか。false ならその場で読むだけ */
+    var keepEpisode: Boolean
+        get() = prefs.getBoolean("keep_episode", true)
+        set(v) = prefs.edit().putBoolean("keep_episode", v).apply()
+
     // ---- 台本の生成（OpenWebUI） ----
 
     var owuiUrl: String

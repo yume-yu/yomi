@@ -46,6 +46,22 @@ object Script {
     private val TAG = Regex("""^\s*(?:【\s*([ABＡＢ])\s*】|([ABＡＢ])\s*[:：])\s*(.*)$""")
 
     /**
+     * 読み上げる単位（チャンク）に分け、それぞれの声を決める。掛け合いなら【A】は [voiceA]、【B】は [voiceB]、
+     * 一人語りならすべて [voice]。最初のチャンクだけ短くして、声が出るまでの待ちを減らす
+     */
+    fun chunksWithVoices(text: String, voice: String, voiceA: String, voiceB: String): List<Pair<String, String>> {
+        val dialogue = parseDialogue(text) ?: return TextSplitter.split(text).map { it to voice }
+        val result = mutableListOf<Pair<String, String>>()
+        for (line in dialogue) {
+            val parts = if (result.isEmpty()) TextSplitter.split(line.text)
+            else TextSplitter.split(line.text, firstMax = 100)
+            val v = if (line.speaker == 'B') voiceB else voiceA
+            parts.forEach { result += it to v }
+        }
+        return result
+    }
+
+    /**
      * 掛け合いの台本として読めれば発言のリストを返す。タグの付いた行が無ければ null（一人語り）。
      * タグの無い行は、直前の話し手の発言の続きとして扱う。
      */
