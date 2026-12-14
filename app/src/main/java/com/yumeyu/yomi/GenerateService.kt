@@ -1,5 +1,7 @@
 package com.yumeyu.yomi
 
+import java.io.IOException
+import kotlinx.coroutines.delay
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -118,7 +120,9 @@ class GenerateService : Service() {
             notifyProgress(episode)
             val dest = store.opusChunkFile(id, i)
             try {
-                tts.fetch(server, episode.model, episode.voiceOf(i), episode.chunks[i], dest, dictVersion)
+                fetchWithRetry(id, i) {
+                    tts.fetch(server, episode.model, episode.voiceOf(i), episode.chunks[i], dest, dictVersion)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -140,6 +144,29 @@ class GenerateService : Service() {
                 // 作成中に削除された。書き込んだ分を片付ける
                 withContext(Dispatchers.IO) { store.dir(id).deleteRecursively() }
                 return
+            }
+        }
+    }
+
+    /**
+     * 1 段落ぶんを取りに行く。proxy が混んでいて時間切れになったり、一時的に 5xx を返したりすることがあるので、
+     * 少し待ってからやり直す（[RETRY_DELAYS_MS] の回数まで）。4xx のような、やり直しても同じになる失敗はすぐ諦める
+     */
+    private suspend fun fetchWithRetry(id: String, index: Int, fetch: suspend () -> Unit) {
+        var attempt = 0
+        while (true) {
+            try {
+                fetch()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                val retryable = e !is ServerError || e.retryable
+                val delayMs = RETRY_DELAYS_MS.getOrNull(attempt)
+                if (!retryable || delayMs == null || store.get(id) == null) throw e
+                attempt++
+                Log.w(TAG, "fetch failed, retry $attempt in ${delayMs}ms: $id #$index: ${e.message}")
+                delay(delayMs)
             }
         }
     }
@@ -258,6 +285,8 @@ class GenerateService : Service() {
 
     companion object {
         private const val TAG = "Yomi"
+        /** 失敗したときに、やり直す前に待つ時間。混雑が引くのを待てるよう、だんだん長くする */
+        private val RETRY_DELAYS_MS = longArrayOf(5_000, 15_000, 45_000)
         private const val CHANNEL_ID = "generate"
         private const val CHANNEL_DONE = "episode_done"
         private const val NOTIFICATION_ID = 2

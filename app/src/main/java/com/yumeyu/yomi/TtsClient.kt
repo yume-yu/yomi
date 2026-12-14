@@ -71,7 +71,7 @@ class TtsClient(context: Context) {
             await(http.newCall(request)).use { resp ->
                 if (!resp.isSuccessful) {
                     val detail = resp.body?.string()?.take(200).orEmpty()
-                    throw IOException("サーバーが ${resp.code} を返しました: $detail")
+                    throw ServerError(resp.code, "サーバーが ${resp.code} を返しました: $detail")
                 }
                 // 「キャッシュを削除」でフォルダごと消えていることがあるので、毎回作る。
                 // エピソードのフォルダは作らない（削除済みのエピソードを復活させないため）
@@ -111,4 +111,9 @@ class TtsClient(context: Context) {
                 .digest(s.toByteArray())
                 .joinToString("") { "%02x".format(it) }
     }
+}
+
+/** proxy がエラーを返した。[code] が 5xx なら一時的なことが多いので、やり直す価値がある */
+class ServerError(val code: Int, message: String) : IOException(message) {
+    val retryable get() = code >= 500 || code == 429
 }
